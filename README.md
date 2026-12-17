@@ -77,8 +77,13 @@ Zasady:
 | `departures` | ZTM Poznań: rozkład GTFS (raz dziennie o 3:00) + opóźnienia GTFS-RT; wszystkie słupki o nazwie `STOP_NAME` (domyślnie AWF), autobusy i tramwaje, 90 minut naprzód | co 30 s |
 | `weather` | IMGW (temperatura, ciśnienie) + Airly (jakość powietrza, gdy jest klucz) | co 15 min |
 | `calendar` | Google Calendar przez konto serwisowe | co 5 min |
-| `quote`, `word` | Wikicytaty i Wikisłownik albo Wikiquote i Wiktionary — dzień po polsku, dzień po angielsku; przy braku sieci lokalna lista | raz dziennie (i przy starcie) |
+| `quote` | Wikicytaty albo Wikiquote, na zmianę po polsku i angielsku, z lokalną pulą awaryjną | przy starcie i 5 minut po każdej pełnej godzinie, jeśli brak wpisu na dziś |
+| `word` | Wikisłownik albo Wiktionary, na zmianę po polsku i angielsku, z listą awaryjną | przy starcie i 5 minut po każdej pełnej godzinie, jeśli brak wpisu na dziś |
 | `announcement`, `countdown` | baza | przy każdej zmianie |
+
+Backend pobiera cytat dla daty w strefie `TIMEZONE`. Sięga po lokalną pulę, gdy pobieranie się nie uda, strona dla tej daty nie istnieje albo nie da się z niej odczytać tekstu i autora. Zapisuje wybrany cytat w bazie na cały dzień. Ponowne uruchomienie lub `./ddd fetch` nie nadpisuje tego wpisu.
+
+Pula awaryjna zawiera cytaty z `backend/app/display/data/quotes_{pl,en}.json` oraz do 30 ostatnio pobranych, różnych cytatów Wikimedia w danym języku. Backend wykorzystuje wpisy zapisane już w bazie, więc pula aktualizuje się przy udanym pobraniu i przetrwa restart. Cytaty z archiwum zachowują nazwę źródła na ekranie. Pliki JSON można uzupełniać ręcznie, dodając wpisy z polami `text` i `author`.
 
 Każdy moduł zwraca `{"status": "active"|"empty"|"inactive", "data", "message"}`. `inactive` — moduł wyłączony lub poza swoim oknem czasowym.
 

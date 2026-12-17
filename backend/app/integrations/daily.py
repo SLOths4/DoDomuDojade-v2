@@ -11,7 +11,7 @@ from typing import Any
 
 import mwparserfromhell
 from mwparserfromhell.wikicode import Wikicode
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.http import http_client
@@ -189,10 +189,28 @@ def _fallback(kind: str, language: str) -> list[dict[str, Any]]:
     return list(data)
 
 
-def fallback_quote(day: date, language: str) -> DailyQuote:
-    items = _fallback("quotes", language)
-    item = items[day.toordinal() % len(items)]
-    return DailyQuote(item["text"], item["author"], "lokalna lista")
+def fallback_quote(db: Session, day: date, language: str) -> DailyQuote:
+    items = {
+        (item["text"], item["author"]): DailyQuote(item["text"], item["author"], "lokalna lista")
+        for item in _fallback("quotes", language)
+    }
+    archived = db.execute(
+        select(Quote.text, Quote.author, Quote.source)
+        .where(
+            Quote.day < day,
+            Quote.language == language,
+            Quote.source.in_(("Wikicytaty", "Wikiquote")),
+            Quote.text != "",
+            Quote.author != "",
+        )
+        .group_by(Quote.text, Quote.author, Quote.source)
+        .order_by(func.max(Quote.day).desc())
+        .limit(30)
+    )
+    for text, author, source in archived:
+        items[text, author] = DailyQuote(text, author, f"lokalna lista ({source})")
+    quotes = list(items.values())
+    return quotes[(day.toordinal() // 2) % len(quotes)]
 
 
 def fallback_word(day: date, language: str) -> DailyWord:
@@ -207,10 +225,16 @@ def ensure_daily(db: Session, day: date) -> bool:
     added = False
     if db.scalar(select(Quote).where(Quote.day == day)) is None:
         try:
-            quote = fetch_quote(day, language) or fallback_quote(day, language)
+            quote = fetch_quote(day, language)
         except Exception:
-            logger.exception("Quote of the day unavailable; using the local list")
-            quote = fallback_quote(day, language)
+            logger.exception("Could not fetch the quote for %s (%s)", day, language)
+            quote = None
+        else:
+            if quote is None or not quote.text or not quote.author:
+                logger.warning("No usable quote on the Wikimedia page for %s (%s)", day, language)
+                quote = None
+        if quote is None:
+            quote = fallback_quote(db, day, language)
         db.add(
             Quote(
                 day=day,

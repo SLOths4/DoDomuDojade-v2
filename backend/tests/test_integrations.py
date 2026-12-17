@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from google.transit import gtfs_realtime_pb2
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.display.models import Quote, Word
@@ -214,6 +214,33 @@ def test_ensure_daily_falls_back_to_local_list(
     assert quote is not None and word is not None
     assert quote.source == word.source == "lokalna lista"
     assert quote.language == word.language == daily.language_for(day)
+
+
+def test_fallback_quote_pool_grows_after_a_successful_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first_day = date(2026, 10, 28)
+    language = daily.language_for(first_day)
+    source = "Wikicytaty" if language == "pl" else "Wikiquote"
+    online = daily.DailyQuote("Cytat pobrany z sieci", "Autor", source)
+    monkeypatch.setattr(daily, "fetch_quote", lambda *_: online)
+    monkeypatch.setattr(daily, "fetch_word", lambda *_: None)
+    engine = create_engine("sqlite://")
+    Quote.__table__.create(engine)
+    Word.__table__.create(engine)
+    bundled = {item["text"] for item in daily._fallback("quotes", language)}
+
+    with Session(engine) as db:
+        assert daily.ensure_daily(db, first_day)
+        monkeypatch.setattr(daily, "fetch_quote", lambda *_: None)
+        for offset in range(1, len(bundled) + 2):
+            assert daily.ensure_daily(db, first_day + timedelta(days=2 * offset))
+        fallback = db.scalars(select(Quote).where(Quote.day > first_day)).all()
+
+    assert {quote.text for quote in fallback} == bundled | {online.text}
+    assert [quote.source for quote in fallback if quote.text == online.text] == [
+        f"lokalna lista ({source})"
+    ]
 
 
 def test_fallback_lists_are_complete() -> None:
